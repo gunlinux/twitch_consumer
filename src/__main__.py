@@ -5,6 +5,7 @@ import signal
 from src.infrastructure.config import Settings
 from src.infrastructure.database import db_manager
 from src.infrastructure.repositories import PostgresTokenStore, PostgresUserRepository
+from src.infrastructure.sentry import init_sentry
 from src.providers.pool import ProviderPool
 from src.providers.token import TwitchAuth
 from src.publisher import ensure_topology, make_broker, publish_message
@@ -82,6 +83,7 @@ def main() -> None:
         raise SystemExit(
             "missing required env vars: " + ", ".join(missing) + " (see .env.example)"
         )
+    init_sentry(settings)
     try:
         asyncio.run(run(settings))
     except KeyboardInterrupt:

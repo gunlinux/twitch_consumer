@@ -14,9 +14,12 @@ from fastapi import FastAPI
 
 from src.infrastructure.config import settings
 from src.infrastructure.database import db_manager
+from src.infrastructure.sentry import init_sentry
 from src.interfaces.routes import oauth as oauth_routes
 
 logger = logging.getLogger(__name__)
+
+init_sentry(settings, fastapi=True)
 
 
 @asynccontextmanager
