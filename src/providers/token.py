@@ -195,7 +195,7 @@ class TokenManager:
             if (
                 self._token.last_updated + self._token.expires_in - time.time()
             ) < REFRESH_TOKEN_DELTA:
-                logger.warning("token close to expiry, refreshing")
+                logger.info("token close to expiry, refreshing")
                 self._token = await self._twitch_auth.refresh_token(self._token)
                 await self.save_token()
         return self._token.access_token

@@ -1,3 +1,4 @@
+import logging
 import time
 from unittest.mock import AsyncMock
 
@@ -63,15 +64,18 @@ async def test_get_access_token_returns_token_when_fresh():
 
 
 @pytest.mark.asyncio
-async def test_get_access_token_refreshes_and_saves_when_near_expiry():
+async def test_get_access_token_refreshes_and_saves_when_near_expiry(caplog):
     token = _make_token(expires_in=REFRESH_TOKEN_DELTA - 10, offset=0)
     manager, auth, store = _make_manager(token=token)
     await manager.load_token()
 
-    await manager.get_access_token()
+    with caplog.at_level(logging.INFO):
+        await manager.get_access_token()
 
     auth.refresh_token.assert_awaited_once()
     assert store.saved == [(1, auth.refresh_token.return_value)]
+    assert caplog.records[-1].levelno == logging.INFO
+    assert caplog.records[-1].message == "token close to expiry, refreshing"
 
 
 @pytest.mark.asyncio
