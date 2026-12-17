@@ -1,6 +1,5 @@
 """Application settings, loaded from the environment and `.env`."""
 
-from pydantic import AmqpDsn
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,10 +14,9 @@ class Settings(BaseSettings):
     oauth_bind_port: int = 17563
     database_url: str = "postgresql://postgres:example@localhost:5432/twitch"
     users_resync_interval: float = 60.0
-    amqp_dsn: AmqpDsn = AmqpDsn("amqp://user:password@localhost:5672")
-    amqp_queue: str = "messages"
-    amqp_exchange: str = "messages"
-    amqp_reconnect_delay: float = 5.0
+    nats_url: str = "nats://app:password@localhost:4222"
+    nats_stream: str = "CHAT_MESSAGES"
+    nats_subject: str = "chat.messages.twitch"
     sentry_dsn: str = ""
 
     model_config = SettingsConfigDict(
