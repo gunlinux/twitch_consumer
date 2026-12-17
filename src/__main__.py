@@ -18,6 +18,10 @@ _REQUIRED_ENV = {
 }
 
 
+def _log_system_message(text: str) -> None:
+    logger.info("%s", text)
+
+
 async def run(settings: Settings) -> None:
     """Bootstrap the database, then stream every stored user's chat forever."""
     await db_manager.wait_for_database()
@@ -60,7 +64,7 @@ async def run(settings: Settings) -> None:
             await asyncio.gather(stop_task, return_exceptions=True)
             msg = message_task.result()
             if msg.platform == "system":
-                logger.warning("%s", msg.text)
+                _log_system_message(msg.text)
                 continue
             await publish_message(broker, msg, settings)
     finally:
