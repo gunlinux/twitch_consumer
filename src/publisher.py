@@ -9,6 +9,7 @@ from faststream.nats import (
     StorageType,
     StreamConfig,
 )
+from nats.js.errors import NotFoundError
 
 from src.application.schemas import MessageCreate
 from src.domain.entities import Message, Source
@@ -33,18 +34,22 @@ def make_broker(settings: Settings) -> NatsBroker:
 async def ensure_topology(broker: NatsBroker, settings: Settings) -> None:
     """Ensure the durable chat stream exists before publishing."""
     await broker.connect()
-    await broker.config.connection_state.stream.add_stream(
-        config=StreamConfig(
-            name=settings.nats_stream,
-            subjects=STREAM_SUBJECTS,
-            max_bytes=STREAM_MAX_BYTES,
-            max_age=STREAM_MAX_AGE,
-            duplicate_window=STREAM_DUPLICATE_WINDOW,
-            retention=RetentionPolicy.LIMITS,
-            discard=DiscardPolicy.OLD,
-            storage=StorageType.FILE,
+    stream_manager = broker.config.connection_state.stream
+    try:
+        await stream_manager.stream_info(settings.nats_stream)
+    except NotFoundError:
+        await stream_manager.add_stream(
+            config=StreamConfig(
+                name=settings.nats_stream,
+                subjects=STREAM_SUBJECTS,
+                max_bytes=STREAM_MAX_BYTES,
+                max_age=STREAM_MAX_AGE,
+                duplicate_window=STREAM_DUPLICATE_WINDOW,
+                retention=RetentionPolicy.LIMITS,
+                discard=DiscardPolicy.OLD,
+                storage=StorageType.FILE,
+            )
         )
-    )
 
 
 def to_message_create(message: Message, channel_id: str) -> MessageCreate:

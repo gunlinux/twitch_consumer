@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 import pytest
+from nats.js.errors import NotFoundError
 
 from src.domain.entities import Message, Source
 from src.infrastructure.config import Settings
@@ -24,6 +25,12 @@ def make_message(**overrides) -> Message:
 class FakeStreamContext:
     def __init__(self, broker: "FakeBroker") -> None:
         self._broker = broker
+        self.exists = False
+
+    async def stream_info(self, name: str):
+        if not self.exists:
+            raise NotFoundError(description="not found")
+        return {"config": {"name": name}}
 
     async def add_stream(self, config, subjects=None) -> None:
         self._broker.declared_streams.append((config, subjects))
@@ -82,6 +89,16 @@ async def test_ensure_topology_declares_stream():
     assert config.max_bytes == 1_073_741_824
     assert config.max_age == 7 * 24 * 3600
     assert config.duplicate_window == 120
+
+
+@pytest.mark.asyncio
+async def test_ensure_topology_skips_existing_stream():
+    broker = FakeBroker()
+    broker.config.connection_state.stream.exists = True
+
+    await ensure_topology(broker, Settings())
+
+    assert broker.declared_streams == []
 
 
 @pytest.mark.asyncio
