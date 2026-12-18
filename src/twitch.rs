@@ -198,11 +198,21 @@ impl TwitchProvider {
             .await
             .map_err(|e| anyhow!("{e}"))?;
 
-        let welcome = match ws.next().await {
-            Some(Ok(WsMessage::Text(text))) => text.to_string(),
-            Some(Ok(other)) => bail!("unexpected welcome frame: {other:?}"),
-            Some(Err(err)) => return Err(anyhow!("{err}")),
-            None => bail!("connection closed before welcome"),
+        let welcome = loop {
+            match ws.next().await {
+                Some(Ok(WsMessage::Text(text))) => break text.to_string(),
+                Some(Ok(WsMessage::Ping(payload))) => {
+                    self.last_seen = Some(Instant::now());
+                    let _ = ws.send(WsMessage::Pong(payload)).await;
+                    let _ = ws.flush().await;
+                }
+                Some(Ok(WsMessage::Pong(_))) => {
+                    self.last_seen = Some(Instant::now());
+                }
+                Some(Ok(other)) => bail!("unexpected welcome frame: {other:?}"),
+                Some(Err(err)) => return Err(anyhow!("{err}")),
+                None => bail!("connection closed before welcome"),
+            }
         };
         let event: Value = serde_json::from_str(&welcome).context("parse welcome json")?;
         let _ = self.process_event(&event);
