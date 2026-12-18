@@ -1,69 +1,42 @@
 # twitch_consumer
 
-Multi-user Twitch chat consumer: every Twitch account authorized via OAuth is
-stored in PostgreSQL, and the service opens one EventSub WebSocket + chat
-subscription per user, publishing chat messages to a RabbitMQ `messages` fanout
-exchange bound to the durable `messages` queue (feeding the existing
-`stream_stats_consumer` → `stream_stats` storage pipeline).
+Rust multi-user Twitch chat consumer: every Twitch account authorized via OAuth is stored in PostgreSQL;
+the service opens one EventSub WebSocket + `channel.chat.message` subscription per user and publishes chat
+messages to NATS JetStream `CHAT_MESSAGES` (subject `chat.messages.twitch`). The same process also serves the
+OAuth callback HTTP server (`TWITCH_REDIRECT_URI` path, bound to `OAUTH_BIND_HOST:OAUTH_BIND_PORT`).
 
 ```
-[Twitch EventSub WebSocket (one per user)]
-    │
-    ▼
-twitch_consumer  (ProviderPool of TwitchProviders)
-    │  publish JSON to fanout  (MessageCreate, source=0/twitch)
-    ▼
-RabbitMQ "messages" fanout exchange  (durable)
-    │  binding  (fanout → "messages" queue)
-    ▼
-RabbitMQ "messages" queue  (durable)
-    │
-    ▼
-stream_stats_consumer  (FastStream, AckPolicy.MANUAL)
-    │  POST /api/v1/messages  (Bearer token)
-    ▼
-stream_stats  (FastAPI + asyncpg)  →  PostgreSQL
+Twitch EventSub WebSocket (one per user) ─► twitch_consumer ─► NATS JetStream CHAT_MESSAGES
+                                                                └─► stream_stats_consumer ─► stream_stats
 
-PostgreSQL (users + twitch_tokens)
-    ▲
-    │  oauth_server.py: FastAPI OAuth callback server writes users/tokens
+PostgreSQL (users + twitch_tokens) ▲ OAuth callback server writes users/tokens
 ```
 
-The Twitch provider (EventSub WebSocket client, session welcome/keepalive,
-`session_reconnect` URL handoff, message dedup, reconnect backoff, OAuth token
-layer) is extracted from [`retwitch`](../retwitch); the command / notify /
-sender machinery and every subscription except `channel.chat.message` were
-dropped. Two fields map the event onto the `stream_stats` schema:
+## Configuration
 
-- `author_id` — `chatter_user_id` from the event
-- `stream_id` — `broadcaster_user_id` (on Twitch the stream and the channel
-  are the same entity, so `stream_id` == `channel_id`)
+- `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` — required Twitch app credentials
+- `TWITCH_REDIRECT_URI` — public callback URL (`http://localhost:17563`); a `GET` without `code`/`error`
+  redirects to Twitch authorization, the callback stores the user + token
+- `OAUTH_BIND_HOST` / `OAUTH_BIND_PORT` — local bind address, default `127.0.0.1:17563`
+- `DATABASE_URL` — PostgreSQL DSN, default `postgresql://postgres:example@localhost:5432/twitch`
+- `USERS_RESYNC_INTERVAL` — seconds between DB re-scans for newly authorized users, default `60.0`
+- `NATS_URL` — default `nats://app:password@localhost:4222`
+- `NATS_STREAM` — default `CHAT_MESSAGES`
+- `NATS_SUBJECT` — default `chat.messages.twitch`
+- `SENTRY_DSN` — optional, reports to `bugs.gunlinux.ru`
 
-Each stored user watches their own channel: the subscription condition uses
-`broadcaster_user_id` == `user_id` == the user's `twitch_id`, with their own
-`user:read:chat` token.
+Schema (`users`, `twitch_tokens`) is created idempotently on startup; existing data is preserved.
+If the stream does not exist, the producer declares it (subjects `chat.messages.>`, 1 GiB, 7 days, 120s dedup).
 
-## Project structure
+## Authorize an account
 
-Mirrors the [`stream_stats`](../stream_stats) layering — the OAuth callback
-server is a FastAPI app (`uvicorn src.main:app`), the chat consumer is the
-`python -m src` entry.
+With the service running, open `TWITCH_REDIRECT_URI` in a browser. After Twitch approval the user and token are
+stored and the consumer starts watching that channel within `USERS_RESYNC_INTERVAL` seconds (no restart needed).
+Tokens are refreshed automatically near expiry.
 
-```
-src/
-  __main__.py               consumer entry: DB bootstrap -> ProviderPool -> publish
-  main.py                   FastAPI OAuth app (lifespan: wait DB + migrate)
-  application/              use cases: OAuthService, ports (UserRepository/TokenStore)
-  domain/                   entities (Message, User, TokenResponse, Source), errors
-  infrastructure/           Settings, DatabaseManager, Postgres adapters
-  interfaces/               FastAPI routes + dependency composition root
-  providers/                EventSub WS provider, token layer, ProviderPool
-  publisher.py              RabbitMQ publish (queue contract)
-```
+## Message format
 
-## Queue contract
-
-Payload is the same `MessageCreate` JSON the `stream_stats_consumer` validates:
+`MessageCreate` JSON; `source` is always `0` (twitch), `stream_id`/`channel_id` are the broadcaster user id:
 
 ```json
 {
@@ -77,77 +50,20 @@ Payload is the same `MessageCreate` JSON the `stream_stats_consumer` validates:
 }
 ```
 
-`source` is always `0` (twitch); `stream_id`/`channel_id` are the broadcaster
-user id of the message's channel. On startup `ensure_topology` declares the
-durable `messages` fanout exchange, the durable `messages` queue, and the
-binding between them, so the producer never publishes into a missing queue
-(fanout drops a message with no bound queue). Set `amqp_exchange` / `amqp_queue`
-to change the names. Consumers must bind their own queue to the exchange;
-`stream_stats_consumer` is updated to do so.
-
-## Prerequisites
-
-- A Twitch app (client id + secret) at https://dev.twitch.tv/console/apps,
-  with `http://localhost:17563` registered as a redirect URI
-- PostgreSQL — the local `db/` container (`../db/run.sh`, postgres:18.4,
-  user `postgres`, password `example`)
-- RabbitMQ — `../rabbit/run.sh`
-
-## Setup
-
-```bash
-uv sync --dev
-cp .env.example .env   # set twitch_client_id, twitch_client_secret, amqp_dsn
-docker exec db createdb -U postgres twitch   # one-time
-```
-
-The `twitch` database is created once; migrations (`resources/migrations/`)
-are applied automatically on startup and by `oauth_server.py`.
-
-### Authorize a Twitch account
-
-```bash
-uv run python oauth_server.py   # starts the FastAPI OAuth server (uvicorn)
-```
-
-Open the printed URI in a browser — it redirects to Twitch authorization. On
-approval the server exchanges the code, fetches your Twitch profile, and
-stores the user + tokens in PostgreSQL. Repeat for every account you want to
-watch. Tokens are refreshed automatically near expiry. To run the OAuth
-server directly: `uv run uvicorn src.main:app --host 127.0.0.1 --port 17563`.
-
-## Run
-
-```bash
-uv run python -m src
-```
-
-The consumer watches every stored user's channel and picks up newly authorized
-users within `users_resync_interval` seconds (default 60) — no restart needed.
-System/error messages from providers (`Message.system`) are logged, not
-published. Exit via Ctrl+C (SIGINT) or SIGTERM.
+`author_id` falls back to `author`. Duplicate suppression uses `Nats-Msg-Id: TWITCH:<message_id>`.
+System/status messages from providers are logged at INFO, not published.
 
 ## Development
 
 ```bash
-make dev     # uv sync --dev
-make check   # lint + types + test
+make build
 make test
 make lint
-make types   # mypy
+make format
 ```
 
-## Docker
+## Deployment
 
-```bash
-docker build -t twitch_consumer .
-docker run --network host --env-file .env twitch_consumer
-```
-
-The image runs both entry points in one container (`python -m src.supervisor`):
-the chat consumer and the OAuth callback server. The callback binds
-`oauth_bind_host` (default `127.0.0.1`), so run on the host network
-(`--network host`) and proxy the registered callback path to
-`127.0.0.1:oauth_bind_port` from nginx (or reach it over an SSH tunnel). Point
-`database_url` in `.env` at your PostgreSQL; the container needs no mounted
-files.
+GitHub Actions (`ci` → `Deploy to Server`) builds `gunlinuxloki/twitch_consumer:<sha7>` and runs
+`.github/deploy.sh` on `gunlinux.ru` (`twitch_consumer.service`, `--network host`, env file
+`/home/loki/projects/twitch_consumer/.env`).

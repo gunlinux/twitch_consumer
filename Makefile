@@ -1,23 +1,17 @@
-.PHONY: dev
-dev: ## Install dev dependencies
-	uv sync --dev
+.PHONY: build test lint format run
 
-check: lint types test
-	echo "check"
+build:
+	cargo build --release --locked
 
-types: ## Type-check with mypy
-	uv run mypy src/
+test:
+	cargo test --locked
 
-.PHONY: lint
-lint: ## Run linters
-	uv run ruff check .
-	uv run flake8 src/ test/
+lint:
+	cargo fmt --check
+	cargo clippy --all-targets --locked -- -D warnings
 
-.PHONY: fix
-fix: ## Fix lint errors
-	uv run ruff check --fix
-	uv run ruff format
+format:
+	cargo fmt
 
-.PHONY: test
-test: ## Run tests
-	uv run pytest
+run:
+	cargo run
