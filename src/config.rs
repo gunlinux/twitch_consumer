@@ -40,7 +40,7 @@ impl Config {
             oauth_bind_port: env_or("OAUTH_BIND_PORT", "17563").parse().unwrap_or(17563),
             database_url: env_or(
                 "DATABASE_URL",
-                "postgresql://postgres:example@localhost:5432/twitch",
+                "postgresql://postgres:example@localhost:5432/twitch_consumer",
             ),
             users_resync_interval: env_or("USERS_RESYNC_INTERVAL", "60.0")
                 .parse()

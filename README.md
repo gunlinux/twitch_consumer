@@ -18,7 +18,7 @@ PostgreSQL (users + twitch_tokens) ▲ OAuth callback server writes users/tokens
 - `TWITCH_REDIRECT_URI` — public callback URL (`http://localhost:17563`); a `GET` without `code`/`error`
   redirects to Twitch authorization, the callback stores the user + token
 - `OAUTH_BIND_HOST` / `OAUTH_BIND_PORT` — local bind address, default `127.0.0.1:17563`
-- `DATABASE_URL` — PostgreSQL DSN, default `postgresql://postgres:example@localhost:5432/twitch`
+- `DATABASE_URL` — PostgreSQL DSN, default `postgresql://postgres:example@localhost:5432/twitch_consumer`
 - `USERS_RESYNC_INTERVAL` — seconds between DB re-scans for newly authorized users, default `60.0`
 - `NATS_URL` — default `nats://app:password@localhost:4222`
 - `NATS_STREAM` — default `CHAT_MESSAGES`
