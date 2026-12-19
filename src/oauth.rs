@@ -155,8 +155,13 @@ pub fn make_router(service: Arc<OAuthService>, redirect_uri: &str) -> Router {
         })
         .unwrap_or_else(|| "/".to_string());
     Router::new()
+        .route("/health", get(health))
         .route(&path, get(oauth_endpoint))
         .with_state(service)
+}
+
+async fn health() -> impl IntoResponse {
+    axum::Json(serde_json::json!({ "status": "ok" }))
 }
 
 async fn oauth_endpoint(
